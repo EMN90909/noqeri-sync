@@ -155,3 +155,10 @@ export function syncQueueTryPop(q: *RingQueue, out: *u64): bool {
     atomic.store(&q.head, h + 1 as u64)
     return true
 }
+
+// Mutex is the canonical package name; sync* remains source-compatible.
+export function mutexInit(lock: *SpinLock): void { syncSpinInit(lock) }
+export function mutexTryLock(lock: *SpinLock): bool { return syncSpinTryLock(lock) }
+export function mutexUnlock(lock: *SpinLock): void { syncSpinUnlock(lock) }
+export function mutexQueuePush(q: *RingQueue, value: u64): bool { return syncQueueTryPush(q, value) }
+export function mutexQueuePop(q: *RingQueue, out: *u64): bool { return syncQueueTryPop(q, out) }

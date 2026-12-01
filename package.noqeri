@@ -1,6 +1,6 @@
 package {
-    name: "noqeri/sync"
-    version: "1.0.0"
+    name: "noqeri/mutex"
+    version: "1.1.0"
     edition: "2026"
     entry: "src/sync.noqeri"
     profile: "library"
