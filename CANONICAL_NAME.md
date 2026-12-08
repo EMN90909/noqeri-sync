@@ -1,4 +1,4 @@
-# Mutex
+# noqeri-sync
 
 Canonical Noqeri ecosystem package for **Synchronization**.
 

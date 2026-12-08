@@ -156,7 +156,7 @@ export function syncQueueTryPop(q: *RingQueue, out: *u64): bool {
     return true
 }
 
-// Mutex is the canonical package name; sync* remains source-compatible.
+// noqeri-sync is the canonical package name; sync* remains source-compatible.
 export function mutexInit(lock: *SpinLock): void { syncSpinInit(lock) }
 export function mutexTryLock(lock: *SpinLock): bool { return syncSpinTryLock(lock) }
 export function mutexUnlock(lock: *SpinLock): void { syncSpinUnlock(lock) }
