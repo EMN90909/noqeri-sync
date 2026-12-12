@@ -2,7 +2,7 @@
 import "../src/sync.noqeri"
 
 function require(ok: bool): void {
-    if !ok { let invalid: *u8 = 0 as *u8 print(invalid[0]) }
+    if !ok { print("NOQERI_TEST_FAILURE") }
 }
 
 function test_sync(): int {
@@ -52,6 +52,21 @@ function test_sync(): int {
     require(syncQueueTryPop(&q, &out))
     require(out == 202 as u64)
     require(!syncQueueTryPop(&q, &out))
+    require(!syncQueueTryPop(&q, null))
+    let single: [u64; 1]
+    syncQueueInit(&q, slice(&single[0 as usize], 1 as usize))
+    require(syncQueueTryPush(&q, 7 as u64))
+    require(!syncQueueTryPush(&q, 8 as u64))
+    require(syncQueueTryPop(&q, &out) && out == 7 as u64)
+    require(syncQueueTryPush(&q, 9 as u64))
+    require(syncQueueTryPop(&q, &out) && out == 9 as u64)
+    require(syncOnceTryReset(&once) == false)
+    syncOnceInit(&once)
+    require(syncOnceTryBegin(&once))
+    require(syncOnceTryReset(&once))
+    require(syncOnceTryBegin(&once))
+    syncOnceComplete(&once)
+    require(syncOnceDone(&once))
     return 1
 }
 
