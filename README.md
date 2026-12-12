@@ -18,3 +18,6 @@ noqeri test tests
 
 The canonical distribution archive is a deterministic `.ndl` tar.gz containing this manifest, source, docs, and tests.
 
+## Concurrency contract
+
+`RingQueue` serializes slot and index mutations using an atomic guard. `TryPush` and `TryPop` may fail due to contention as well as full/empty state; callers may retry with backoff. Initialization and backing storage replacement require exclusive access; storage must outlive the queue. `syncQueueLen` may spin and is not wait-free. `syncOnceTryReset` is for the initializer after failure, not a general reset of a completed Once. `syncSemaphoreTryRelease` refuses overflow. Concurrent stress and memory-model qualification are still required; passing sequential tests is not a thread-safety certification.
