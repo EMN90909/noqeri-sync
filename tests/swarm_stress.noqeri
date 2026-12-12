@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+import "../src/sync.noqeri"
+extern function nq_swarm_dispatch(begin: usize, end: usize, grain: usize, context: *u8): i64
+extern function nq_swarm_thread_token(): u64
+extern function nq_compute_monotonic_ns(): u64
+
+record QueueStress {
+    queue: *RingQueue
+    seen: *u64
+    tokens: *u64
+    failure: u64
+}
+function require(ok: bool): void { if !ok { print("NOQERI_TEST_FAILURE") } }
+// Shared slots are accessed under RingQueue.guard. The seen cells are atomic;
+// token cells are disjoint by the Swarm work partition. Context lives until join.
+export function nq_swarm_worker(begin: usize, end: usize, context: *u8): void {
+    let c: *QueueStress = context as *QueueStress
+    let i: usize = begin
+    let token: u64 = nq_swarm_thread_token()
+    while i < end {
+        c.tokens[i] = token
+        let attempts: usize = 0 as usize
+        while !syncQueueTryPush(c.queue, i as u64 + 1 as u64) {
+            attempts = attempts + 1 as usize
+            if attempts > 1000000 as usize { atomic.store(&c.failure, 1 as u64) return }
+            syncSpinPause()
+        }
+        let value: u64 = 0 as u64
+        attempts = 0 as usize
+        while !syncQueueTryPop(c.queue, &value) {
+            attempts = attempts + 1 as usize
+            if attempts > 1000000 as usize { atomic.store(&c.failure, 1 as u64) return }
+            syncSpinPause()
+        }
+        if value == 0 as u64 || value > 65536 as u64 {
+            atomic.store(&c.failure, 1 as u64)
+            return
+        }
+        let index: usize = (value - 1 as u64) as usize
+        if atomic.compareExchange(&c.seen[index], 0 as u64, 1 as u64) != 0 as u64 {
+            atomic.store(&c.failure, 1 as u64)
+            return
+        }
+        i = i + 1 as usize
+    }
+}
+let slots: [u64; 1024]
+let seen: [u64; 65536]
+let tokens: [u64; 65536]
+let q: RingQueue
+syncQueueInit(&q, slice(&slots[0 as usize], 1024 as usize))
+let c: QueueStress
+c.queue = &q
+c.seen = &seen[0 as usize]
+c.tokens = &tokens[0 as usize]
+atomic.store(&c.failure, 0 as u64)
+let start: u64 = nq_compute_monotonic_ns()
+require(nq_swarm_dispatch(0 as usize, 65536 as usize, 256 as usize, (&c) as *u8) == 0 as i64)
+let finish: u64 = nq_compute_monotonic_ns()
+require(atomic.load(&c.failure) == 0 as u64)
+require(syncQueueLen(&q) == 0 as u64)
+let i: usize = 0 as usize
+let parallel: bool = false
+let first: u64 = tokens[0 as usize]
+while i < 65536 as usize {
+    require(seen[i] == 1 as u64)
+    require(tokens[i] != 0 as u64)
+    if tokens[i] != first { parallel = true }
+    i = i + 1 as usize
+}
+require(parallel)
+require(finish > start)
+print("queue round trips: 65536")
+print("elapsed ns")
+print(finish - start)
+print("sync stress: OK")
