@@ -17,7 +17,9 @@ record SeqLock {
     seq: u64
 }
 
+// Queue metadata and slot access are serialized by a nonblocking guard.
 record RingQueue {
+    guard: u64
     head: u64
     tail: u64
     cap: usize
@@ -70,7 +72,14 @@ export function syncOnceInit(once: *Once): void { atomic.store(&once.state, 0 as
 export function syncOnceTryBegin(once: *Once): bool {
     return atomic.compareExchange(&once.state, 0 as u64, 1 as u64) == 0 as u64
 }
-export function syncOnceComplete(once: *Once): void { atomic.store(&once.state, 2 as u64) }
+export function syncOnceComplete(once: *Once): void {
+    let observed: u64 = atomic.compareExchange(&once.state, 1 as u64, 2 as u64)
+}
+// The initializer alone may reset after a failed initialization.
+export function syncOnceTryReset(once: *Once): bool {
+    if once == null { return false }
+    return atomic.compareExchange(&once.state, 1 as u64, 0 as u64) == 1 as u64
+}
 export function syncOnceDone(once: *Once): bool { return atomic.load(&once.state) == 2 as u64 }
 
 export function syncSemaphoreInit(semaphore: *Semaphore, permits: u64): void {
@@ -91,11 +100,18 @@ export function syncSemaphoreTryAcquire(semaphore: *Semaphore): bool {
     return false
 }
 
-export function syncSemaphoreRelease(semaphore: *Semaphore): void {
+export function syncSemaphoreTryRelease(semaphore: *Semaphore): bool {
+    if semaphore == null { return false }
     let current: u64 = atomic.load(&semaphore.permits)
-    while atomic.compareExchange(&semaphore.permits, current, current + 1 as u64) != current {
-        current = atomic.load(&semaphore.permits)
+    while current != 18446744073709551615 as u64 {
+        let observed: u64 = atomic.compareExchange(&semaphore.permits, current, current + 1 as u64)
+        if observed == current { return true }
+        current = observed
     }
+    return false
+}
+export function syncSemaphoreRelease(semaphore: *Semaphore): void {
+    let released: bool = syncSemaphoreTryRelease(semaphore)
 }
 
 export function syncSeqInit(sl: *SeqLock): void { atomic.store(&sl.seq, 0 as u64) }
@@ -120,39 +136,51 @@ export function syncSeqWriteEnd(sl: *SeqLock): void {
     atomic.store(&sl.seq, cur + 1 as u64)
 }
 
+// Initialization is exclusive. Concurrent try operations may fail on contention.
 export function syncQueueInit(q: *RingQueue, backing: []u64): void {
+    if q == null { return }
+    atomic.store(&q.guard, 0 as u64)
     atomic.store(&q.head, 0 as u64)
     atomic.store(&q.tail, 0 as u64)
     q.cap = len(backing)
+    if !syncCapacityValid(q.cap) { q.cap = 0 as usize }
     q.slots = backing
 }
 
 export function syncQueueLen(q: *RingQueue): u64 {
+    if q == null { return 0 as u64 }
+    while !syncTryLock(&q.guard) { atomic.fence() }
     let t: u64 = atomic.load(&q.tail)
     let h: u64 = atomic.load(&q.head)
-    if t < h { return 0 as u64 }
-    return t - h
+    let size: u64 = t - h
+    syncUnlock(&q.guard)
+    return size
 }
 
 export function syncQueueTryPush(q: *RingQueue, val: u64): bool {
-    if q.cap == 0 as usize { return false }
+    if q == null || q.cap == 0 as usize || !syncTryLock(&q.guard) { return false }
     let h: u64 = atomic.load(&q.head)
     let t: u64 = atomic.load(&q.tail)
-    if t - h >= q.cap as u64 { return false }
+    if t - h >= q.cap as u64 { syncUnlock(&q.guard) return false }
+    // Rebase at empty to keep monotonic counters away from overflow.
+    if h == t { h = 0 as u64 t = 0 as u64 atomic.store(&q.head, h) atomic.store(&q.tail, t) }
+    if t == 18446744073709551615 as u64 { syncUnlock(&q.guard) return false }
     let idx: usize = (t % (q.cap as u64)) as usize
     q.slots[idx] = val
     atomic.store(&q.tail, t + 1 as u64)
+    syncUnlock(&q.guard)
     return true
 }
 
 export function syncQueueTryPop(q: *RingQueue, out: *u64): bool {
-    if q.cap == 0 as usize { return false }
+    if q == null || out == null || q.cap == 0 as usize || !syncTryLock(&q.guard) { return false }
     let h: u64 = atomic.load(&q.head)
     let t: u64 = atomic.load(&q.tail)
-    if h >= t { return false }
+    if h >= t { syncUnlock(&q.guard) return false }
     let idx: usize = (h % (q.cap as u64)) as usize
     out[0 as usize] = q.slots[idx]
     atomic.store(&q.head, h + 1 as u64)
+    syncUnlock(&q.guard)
     return true
 }
 
